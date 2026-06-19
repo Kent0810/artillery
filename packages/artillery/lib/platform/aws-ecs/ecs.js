@@ -38,6 +38,11 @@ class PlatformECS {
       throw new Error('testRunId is required');
     }
 
+    // Optional user-provided S3 bucket. When set, Artillery uses this bucket
+    // instead of creating and managing its own, and scopes the worker IAM
+    // policy to it.
+    this.bucketName = platformOpts.bucket;
+
     this.s3LifecycleConfigurationRules = [
       {
         Expiration: { Days: 2 },
@@ -61,13 +66,28 @@ class PlatformECS {
     this.accountId = await getAccountId();
 
     await ensureSSMParametersExist(this.platformOpts.region);
-    const bucketName = await ensureS3BucketExists(
-      this.platformOpts.region,
-      this.s3LifecycleConfigurationRules,
-      false
-    );
 
-    global.artillery.s3BucketRegion = await getBucketRegion(bucketName);
+    if (this.bucketName) {
+      // User-provided bucket: don't create it or alter its lifecycle policy,
+      // just verify it's reachable and use it as-is.
+      try {
+        global.artillery.s3BucketRegion = await getBucketRegion(this.bucketName);
+      } catch (err) {
+        throw new Error(
+          `Could not access S3 bucket "${this.bucketName}" specified via --bucket. ` +
+            'Check that it exists and that your credentials have access to it.\n' +
+            err.message
+        );
+      }
+    } else {
+      this.bucketName = await ensureS3BucketExists(
+        this.platformOpts.region,
+        this.s3LifecycleConfigurationRules,
+        false
+      );
+      global.artillery.s3BucketRegion = await getBucketRegion(this.bucketName);
+    }
+
     await this.createIAMResources(
       this.accountId,
       this.platformOpts.taskRoleName
@@ -156,8 +176,8 @@ class PlatformECS {
           Effect: 'Allow',
           Action: ['s3:*'],
           Resource: [
-            `${this.arnPrefx}:s3:::${S3_BUCKET_NAME_PREFIX}-${accountId}`,
-            `${this.arnPrefx}:s3:::${S3_BUCKET_NAME_PREFIX}-${accountId}/*`
+            `${this.arnPrefx}:s3:::${this.bucketName || `${S3_BUCKET_NAME_PREFIX}-${accountId}`}`,
+            `${this.arnPrefx}:s3:::${this.bucketName || `${S3_BUCKET_NAME_PREFIX}-${accountId}`}/*`
           ]
         },
         {

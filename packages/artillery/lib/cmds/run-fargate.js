@@ -26,6 +26,14 @@ class RunCommand extends Command {
 
     flags.platform = 'aws:ecs';
 
+    // When a custom S3 bucket is provided, expose it via ARTILLERY_S3_BUCKET so
+    // the rest of the pipeline (test bundle upload + worker environment) picks
+    // it up through getBucketName(). The bucket is also passed to PlatformECS
+    // below so we skip creating it and scope the worker IAM policy to it.
+    if (flags.bucket) {
+      process.env.ARTILLERY_S3_BUCKET = flags.bucket;
+    }
+
     if (flags.dotenv) {
       const dotEnvPath = path.resolve(process.cwd(), flags.dotenv);
       try {
@@ -85,7 +93,8 @@ class RunCommand extends Command {
       {
         testRunId: 'foo',
         region: flags.region,
-        taskRoleName: flags.taskRoleName
+        taskRoleName: flags.taskRoleName,
+        bucket: flags.bucket
       }
     );
     await ECS.init();
@@ -182,6 +191,10 @@ RunCommand.flags = {
     description:
       'Turn off the default behavior of assigning public IPs to Fargate worker tasks. When this option is used you must make sure tasks have a route to the internet, i.e. via a NAT gateway attached to a private subnet',
     default: false
+  }),
+  bucket: Flags.string({
+    description:
+      'Name of an existing S3 bucket for Artillery to use when storing test bundle artifacts, instead of creating and managing its own bucket. Useful in accounts with restricted permissions where Artillery cannot create S3 buckets.'
   })
 };
 
